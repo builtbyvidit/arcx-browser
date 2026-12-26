@@ -4,6 +4,22 @@
 **Tor Browser** (Firefox) for Max Privacy, and **Brave** (Chromium, with Shields) for everything else.
 The home page is [BetterTab](extensions/bettertab/README.md). Website: [arcx.live](https://arcx.live)
 
+![arcX in dark mode with Max Privacy selected](https://raw.githubusercontent.com/builtbyvidit/arcx-browser/main/docs/home-dark.png)
+
+## Download
+
+| Package | For |
+|---|---|
+| [**arcX for Windows (64-bit)**](https://github.com/builtbyvidit/arcx-browser/releases/latest/download/arcX-Windows-x64.zip) | Most people. Includes Tor Browser. |
+| [32-bit Tor engine](https://github.com/builtbyvidit/arcx-browser/releases/latest/download/arcX-Windows-x86.zip) | The same, with the 32-bit Tor Browser. |
+| [Without Tor](https://github.com/builtbyvidit/arcx-browser/releases/latest/download/arcX-Windows-NoTor.zip) | Small download, no Max Privacy mode. |
+
+1. Extract the whole zip into a folder you want to keep, such as Documents. Don't run arcX from inside the zip.
+2. Open `arcX.exe`. It isn't code-signed yet, so Windows may show a warning the first time.
+3. Click **Add shortcuts** to put arcX on your desktop and in the Start menu.
+
+## Modes
+
 | Mode | Engine | What it does |
 |---|---|---|
 | **Daily Use** | Brave + Shields | Everyday browsing, streaming, shopping. Ads and trackers blocked. Sites can see your IP. |
@@ -25,6 +41,10 @@ The home page is [BetterTab](extensions/bettertab/README.md). Website: [arcx.liv
 - **Light and dark:** follows the Windows app mode.
 - **Keyboard:** Ctrl+1 to Ctrl+5 pick a mode, Ctrl+L jumps to the search box, Enter opens, Esc goes back.
 - **No telemetry, no accounts, no ads** in arcX itself.
+
+| Light mode | Before Max Privacy opens |
+|---|---|
+| ![arcX in light mode](https://raw.githubusercontent.com/builtbyvidit/arcx-browser/main/docs/home-light.png) | ![Six tips for staying private](https://raw.githubusercontent.com/builtbyvidit/arcx-browser/main/docs/tips-dark.png) |
 
 ## What arcX does not do
 
@@ -88,9 +108,11 @@ Check-DnsCache.ps1        privacy check for the Windows DNS cache
 
 ## Updates
 
+**Updates** in arcX opens the download page. arcX never checks for updates in the background.
 Tor Browser and Brave update themselves. Rebuild arcX when a new Tor Browser release comes out, so the bundled engine gets security fixes.
 
 ## Licenses
 
 arcX launcher: © 2026 arcX. BetterTab: MIT, © 2026 Rahul Codes (see `extensions/bettertab/LICENSE`).
 Tor Browser: see the Tor Project's licenses. Brave is installed separately and is not redistributed.
+arcX is an independent project, not made or endorsed by the Tor Project or Brave.

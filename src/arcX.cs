@@ -15,8 +15,8 @@ using System.Security.Principal;
 [assembly: System.Reflection.AssemblyTitle("arcX Browser")]
 [assembly: System.Reflection.AssemblyProduct("arcX Browser")]
 [assembly: System.Reflection.AssemblyDescription("Five browsing modes on Tor and Brave. arcx.live")]
-[assembly: System.Reflection.AssemblyVersion("0.4.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.4.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.4.1.0")]
 
 internal enum Mode { Daily = 0, MaxPrivacy = 1, LowRam = 2, LowStorage = 3, Power = 4 }
 
@@ -47,6 +47,37 @@ internal sealed class UseCase
 internal static class Arcx
 {
     public const string Website = "https://arcx.live";
+    public const string Releases = "https://github.com/builtbyvidit/arcx-browser/releases/latest";
+
+    // Puts arcX on the desktop and in the Start menu. Running it again points both at this copy.
+    public static bool AddShortcuts()
+    {
+        try
+        {
+            string exe = Application.ExecutablePath;
+            Type type = Type.GetTypeFromProgID("WScript.Shell");
+            if (type == null) return false;
+            object shell = Activator.CreateInstance(type);
+            foreach (var folder in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.Programs })
+            {
+                string path = Path.Combine(Environment.GetFolderPath(folder), "arcX.lnk");
+                object link = type.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { path });
+                SetComProperty(link, "TargetPath", exe);
+                SetComProperty(link, "WorkingDirectory", Path.GetDirectoryName(exe));
+                SetComProperty(link, "Description", "arcX Browser");
+                link.GetType().InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, link, null);
+            }
+            return true;
+        }
+        catch (System.Reflection.TargetInvocationException) { return false; }
+        catch (COMException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    private static void SetComProperty(object target, string name, string value)
+    {
+        target.GetType().InvokeMember(name, System.Reflection.BindingFlags.SetProperty, null, target, new object[] { value });
+    }
 
     public static readonly ModeInfo[] Modes = {
         new ModeInfo(Mode.Daily, "daily", "Daily Use",
@@ -1036,6 +1067,13 @@ internal sealed class Menu : Form
         var word = new Label { Text = "arcX", Font = Theme.Strong(15f), AutoSize = true, Location = new Point(64, 22), BackColor = Theme.Page };
         var site = new LinkLabel { Text = "arcx.live", Font = Theme.Font(9.75f), AutoSize = true, Location = new Point(676, 27), LinkColor = Theme.Muted, ActiveLinkColor = Theme.Ink, LinkBehavior = LinkBehavior.HoverUnderline, BackColor = Theme.Page };
         site.LinkClicked += delegate { Process.Start(Arcx.Website); };
+        // Opens the download page. arcX itself never checks for updates in the background.
+        var updates = new LinkLabel { Text = "Updates", Font = Theme.Font(9.75f), AutoSize = true, Location = new Point(606, 27), LinkColor = Theme.Muted, ActiveLinkColor = Theme.Ink, LinkBehavior = LinkBehavior.HoverUnderline, BackColor = Theme.Page };
+        updates.LinkClicked += delegate { Process.Start(Arcx.Releases); };
+        hints.SetToolTip(updates, "You have arcX " + Application.ProductVersion.Substring(0, Application.ProductVersion.LastIndexOf('.')) + ". See the latest version.");
+        var shortcut = new LinkLabel { Text = "Add shortcuts", Font = Theme.Font(9.75f), AutoSize = true, Location = new Point(504, 27), LinkColor = Theme.Muted, ActiveLinkColor = Theme.Ink, LinkBehavior = LinkBehavior.HoverUnderline, BackColor = Theme.Page };
+        shortcut.LinkClicked += delegate { shortcut.Text = Arcx.AddShortcuts() ? "Added ✓" : "Couldn’t add"; };
+        hints.SetToolTip(shortcut, "Add arcX to your desktop and Start menu");
 
         // ---------- home ----------
         home = new Panel { Location = new Point(0, 64), Size = new Size(760, 536), BackColor = Theme.Page };
@@ -1163,7 +1201,7 @@ internal sealed class Menu : Form
         tipsContinue.Click += delegate { tipsSeen = true; tipsPreference = !hideTips.Checked; ShowTips(false); Launch(); };
         tips.Controls.AddRange(new Control[] { hideTips, back, tipsContinue });
 
-        Controls.AddRange(new Control[] { markBox, word, site, home, onboarding, tips });
+        Controls.AddRange(new Control[] { markBox, word, shortcut, updates, site, home, onboarding, tips });
         AcceptButton = open;
         ActiveControl = query; // start typing right away
 
