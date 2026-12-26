@@ -1,34 +1,34 @@
-// Web apps: any website in its own window, with its own sign-in, icon and Start menu entry.
+﻿// Web apps: any website in its own window, with its own sign-in, icon and Start menu entry.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
 using System.Windows.Forms;
 
 internal sealed class WebApp
 {
     public string Id, Name, Url; // Id is null for a suggestion that isn't added yet
-    public WebApp(string id, string name, string url) { Id = id; Name = name; Url = url; }
+    public Color Tone; // suggestions only
+    public WebApp(string id, string name, string url, Color tone = default(Color)) { Id = id; Name = name; Url = url; Tone = tone; }
 }
 
 internal static class Apps
 {
     // Popular services without a full Windows app of their own.
     public static readonly WebApp[] Suggestions = {
-        new WebApp(null, "Gmail", "https://mail.google.com/"),
-        new WebApp(null, "Google Calendar", "https://calendar.google.com/"),
-        new WebApp(null, "Google Docs", "https://docs.google.com/"),
-        new WebApp(null, "Google Keep", "https://keep.google.com/"),
-        new WebApp(null, "Google Meet", "https://meet.google.com/"),
-        new WebApp(null, "Google Maps", "https://www.google.com/maps"),
-        new WebApp(null, "YouTube", "https://www.youtube.com/"),
-        new WebApp(null, "YouTube Music", "https://music.youtube.com/"),
-        new WebApp(null, "LinkedIn", "https://www.linkedin.com/"),
-        new WebApp(null, "Reddit", "https://www.reddit.com/"),
-        new WebApp(null, "Pinterest", "https://www.pinterest.com/"),
-        new WebApp(null, "X", "https://x.com/")
+        new WebApp(null, "Gmail", "https://mail.google.com/", Color.FromArgb(200, 56, 43)),
+        new WebApp(null, "Google Calendar", "https://calendar.google.com/", Color.FromArgb(32, 100, 210)),
+        new WebApp(null, "Google Docs", "https://docs.google.com/", Color.FromArgb(40, 96, 190)),
+        new WebApp(null, "Google Keep", "https://keep.google.com/", Color.FromArgb(154, 98, 0)),
+        new WebApp(null, "Google Meet", "https://meet.google.com/", Color.FromArgb(0, 118, 90)),
+        new WebApp(null, "Google Maps", "https://www.google.com/maps", Color.FromArgb(22, 120, 62)),
+        new WebApp(null, "YouTube", "https://www.youtube.com/", Color.FromArgb(205, 20, 28)),
+        new WebApp(null, "YouTube Music", "https://music.youtube.com/", Color.FromArgb(170, 20, 60)),
+        new WebApp(null, "LinkedIn", "https://www.linkedin.com/", Color.FromArgb(10, 92, 170)),
+        new WebApp(null, "Reddit", "https://www.reddit.com/", Color.FromArgb(196, 62, 8)),
+        new WebApp(null, "Pinterest", "https://www.pinterest.com/", Color.FromArgb(184, 16, 40)),
+        new WebApp(null, "X", "https://x.com/", Color.FromArgb(45, 48, 54))
     };
 
     private static string Root { get { return Path.Combine(Path.GetDirectoryName(Arcx.SettingsFile), "apps"); } }
@@ -141,37 +141,29 @@ internal static class Apps
     }
 }
 
-// One web app, or a suggestion to add. The "…" corner opens its menu.
-internal sealed class AppTile : Control
+// One web app, or a suggestion to add. The "…" at the end opens its menu.
+internal sealed class AppTile : Painted
 {
     public readonly WebApp App;
     public event Action MenuWanted;
     private readonly Bitmap icon;
-    private bool hover;
 
     public AppTile(WebApp app)
     {
         App = app;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
-        Size = new Size(Theme.Px(132), Theme.Px(94));
-        Margin = new Padding(0, 0, Theme.Px(9), Theme.Px(10));
-        Cursor = Cursors.Hand;
-        icon = Theme.MakeLetter(app.Name, Theme.Px(34));
+        Size = new Size(Theme.Px(290), Theme.Px(58));
+        Margin = new Padding(0, 0, Theme.Px(6), Theme.Px(4));
+        icon = Theme.MakeLetter(app.Name, Theme.Px(36));
         AccessibleRole = AccessibleRole.PushButton;
         AccessibleName = (app.Id == null ? "Add " : "Open ") + app.Name;
     }
 
     private bool Added { get { return App.Id != null; } }
-    private Rectangle Corner { get { return new Rectangle(Width - Theme.Px(32), 0, Theme.Px(32), Theme.Px(28)); } }
 
     protected override void Dispose(bool disposing) { if (disposing) icon.Dispose(); base.Dispose(disposing); }
-    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
-    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
-    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
     protected override void OnMouseClick(MouseEventArgs e)
     {
-        if (Added && MenuWanted != null && (e.Button == MouseButtons.Right || Corner.Contains(e.Location))) MenuWanted();
+        if (Added && MenuWanted != null && (e.Button == MouseButtons.Right || e.X > Width - Theme.Px(44))) MenuWanted();
         else if (e.Button == MouseButtons.Left) base.OnMouseClick(e);
     }
     protected override void OnKeyDown(KeyEventArgs e)
@@ -184,24 +176,21 @@ internal sealed class AppTile : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
-        g.Clear(Theme.Page);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var path = Theme.Round(new RectangleF(1, 1, Width - 3, Height - 3), Theme.Px(16)))
-        {
-            if (Added || hover) using (var brush = new SolidBrush(hover ? Theme.Hover : Theme.Surface)) g.FillPath(brush, path);
-            using (var pen = new Pen(hover || Focused ? Theme.Edge : Theme.Hairline)) { if (!Added) pen.DashStyle = DashStyle.Dash; g.DrawPath(pen, path); }
-        }
-        g.DrawImage(icon, new Rectangle((Width - icon.Width) / 2, Theme.Px(11), icon.Width, icon.Height));
-        const TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
-        int edge = Theme.Px(6);
-        using (var title = Theme.Strong(9.5f)) TextRenderer.DrawText(g, App.Name, title, new Rectangle(edge, Theme.Px(48), Width - edge * 2, Theme.Px(20)), Theme.Ink, flags);
-        using (var small = Theme.Font(8.5f)) TextRenderer.DrawText(g, Added ? Links.Site(App.Url) : "+ Add", small, new Rectangle(edge, Theme.Px(67), Width - edge * 2, Theme.Px(17)), Theme.Muted, flags);
+        var g = Begin(e);
+        float radius = Theme.Px(10);
+        if (Hover)
+            using (var path = Theme.Round(new RectangleF(0, 0, Width - 1, Height - 1), radius))
+            using (var brush = new SolidBrush(Theme.Hover)) g.FillPath(brush, path);
+        g.DrawImage(icon, new Rectangle(Theme.Px(8), (Height - icon.Height) / 2, icon.Width, icon.Height));
+        const TextFormatFlags flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+        int left = Theme.Px(56), width = Width - left - Theme.Px(50);
+        using (var title = Theme.Strong(10f)) TextRenderer.DrawText(g, App.Name, title, new Rectangle(left, Theme.Px(10), width, Theme.Px(20)), Theme.Ink, flags);
+        using (var small = Theme.Font(8.75f)) TextRenderer.DrawText(g, Links.Site(App.Url), small, new Rectangle(left, Theme.Px(30), width, Theme.Px(18)), Theme.Muted, flags);
         if (Added)
-            using (var brush = new SolidBrush(Theme.Muted))
-                for (int i = 0; i < 3; i++) g.FillEllipse(brush, Width - Theme.Px(26) + i * Theme.Px(5), Theme.Px(13), Theme.Px(3), Theme.Px(3));
-        if (Focused && ShowFocusCues)
-            using (var pen = new Pen(Theme.Ink) { DashStyle = DashStyle.Dot })
-            using (var ring = Theme.Round(new RectangleF(Theme.Px(4), Theme.Px(4), Width - Theme.Px(9), Height - Theme.Px(9)), Theme.Px(12))) g.DrawPath(pen, ring);
+            using (var brush = new SolidBrush(Hover ? Theme.Ink : Theme.Muted))
+                for (int i = 0; i < 3; i++) g.FillEllipse(brush, Width - Theme.Px(31) + i * Theme.Px(6), Height / 2f - Theme.Px(1.5f), Theme.Px(3), Theme.Px(3));
+        else
+            using (var strong = Theme.Strong(9.5f)) TextRenderer.DrawText(g, "Add", strong, new Rectangle(Width - Theme.Px(48), 0, Theme.Px(36), Height), Theme.AccentInk, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        FocusRing(g, radius);
     }
 }

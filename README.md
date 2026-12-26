@@ -133,7 +133,10 @@ Output goes to `dist\` with a `.sha256` file.
 Project layout:
 
 ```
-src/arcX.cs               app and modes (WinForms, C# 5)
+src/arcX.cs               modes, settings and launching (C# 5)
+src/Menu.cs               the arcX window (WinForms)
+src/Controls.cs           sidebar, banner, buttons and switches
+src/Theme.cs              colors, type and icons
 src/Links.cs              link cleaning, site rules, Windows browser registration
 src/Apps.cs               websites as Windows apps
 src/Agent.cs              MCP server and the private browser for AI assistants
