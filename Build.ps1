@@ -24,15 +24,15 @@ $ErrorActionPreference = 'Stop'
 $fingerprint = 'EF6E286DDA85EA2A4BA7DE684E2C6E8793298290'   # Tor Browser Developers (signing key)
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $archiver = (Resolve-Path -LiteralPath $SevenZip).Path
-$source = Join-Path $PSScriptRoot 'src\arcX.cs'
+$source = (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter *.cs).FullName
 $betterTab = Join-Path $PSScriptRoot 'extensions\bettertab'
 if ($Installer -and !$SigningKey) { throw 'Pass -SigningKey with -Installer so the Tor package can be verified.' }
 
 function Invoke-Compiler([string] $Output, [string] $Icon) {
     $arguments = @('/nologo', '/warnaserror', '/target:winexe', '/optimize+', "/out:$Output",
-        '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll')
+        '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Web.Extensions.dll')
     if ($Icon) { $arguments += "/win32icon:$Icon" }
-    & $compiler @arguments $source
+    & $compiler @arguments @source
     if ($LASTEXITCODE) { throw 'Could not compile the arcX launcher.' }
 }
 

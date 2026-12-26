@@ -15,8 +15,8 @@ using System.Security.Principal;
 [assembly: System.Reflection.AssemblyTitle("arcX Browser")]
 [assembly: System.Reflection.AssemblyProduct("arcX Browser")]
 [assembly: System.Reflection.AssemblyDescription("Five browsing modes on Tor and Brave. arcx.live")]
-[assembly: System.Reflection.AssemblyVersion("0.4.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.4.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.5.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.5.0.0")]
 
 internal enum Mode { Daily = 0, MaxPrivacy = 1, LowRam = 2, LowStorage = 3, Power = 4 }
 
@@ -156,6 +156,15 @@ internal static class Arcx
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "--mcp")
+        {
+            SweepStaleSessions();
+            return AgentServer.Run(args.Length > 1 && args[1] == "--headless");
+        }
+        // From Windows, when another app opens a link. Everything after --open is the address, never an option.
+        string opened = args.Length > 1 && args[0] == "--open" ? string.Join(" ", args, 1, args.Length - 1) : null;
+        if (opened != null) args = new string[0];
+
         string mode = null, url = null, render = null, theme = null;
         bool onboarding = false, tips = false, safest = false;
         for (int i = 0; i < args.Length; i++)
@@ -178,6 +187,7 @@ internal static class Arcx
         SweepStaleSessions();
         if (theme != null ? theme == "dark" : Theme.WindowsUsesDark()) Theme.UseDark();
 
+        if (opened != null) return OpenLink(opened);
         if (render != null) return RenderMenu(render, onboarding, tips, mode);
 
         if (mode != null)
@@ -193,6 +203,30 @@ internal static class Arcx
 
         Application.Run(new Menu(!File.Exists(SettingsFile) || onboarding));
         return 0;
+    }
+
+    private static int OpenLink(string address)
+    {
+        string url = NormalizeUrl(address);
+        if (url == null) { Fail("arcX only opens http and https addresses."); return 2; }
+        var settings = LoadSettings();
+        if (IsOn(settings, "clean")) url = Links.Clean(url);
+        Mode? mode = Links.ModeFor(url);
+        if (mode == null && !IsOn(settings, "ask"))
+        {
+            string raw;
+            int value;
+            mode = settings.TryGetValue("mode", out raw) && int.TryParse(raw, out value) && value >= 0 && value < Modes.Length ? (Mode)value : Mode.Daily;
+        }
+        if (mode == null) { Application.Run(new Menu(false, url)); return 0; }
+        return LaunchAndWait(mode.Value, url, AlwaysForgets(mode.Value) || IsOn(settings, "forget"), IsOn(settings, "newtab"), null, null) ? 0 : 1;
+    }
+
+    // Every switch in arcX is on until the user turns it off.
+    public static bool IsOn(Dictionary<string, string> settings, string name)
+    {
+        string raw;
+        return !settings.TryGetValue(name, out raw) || raw != "0";
     }
 
     private static int RenderMenu(string path, bool onboarding, bool tips, string mode)
@@ -328,7 +362,7 @@ internal static class Arcx
             string profile;
             if (forget || AlwaysForgets(mode))
             {
-                tempProfile = Path.Combine(SessionsRoot, Guid.NewGuid().ToString("N").Substring(0, 12));
+                tempProfile = NewSessionFolder();
                 profile = tempProfile;
             }
             else
@@ -504,7 +538,14 @@ internal static class Arcx
 
     private static string Quote(string value) { return "\"" + value.Replace("\"", "") + "\""; }
 
-    private static void DeleteProfile(string path)
+    public static string NewSessionFolder()
+    {
+        string folder = Path.Combine(SessionsRoot, Guid.NewGuid().ToString("N").Substring(0, 12));
+        Directory.CreateDirectory(folder);
+        return folder;
+    }
+
+    public static void DeleteProfile(string path)
     {
         if (path == null) return;
         // Helper processes can hold files for a moment after the main window closes.
@@ -535,7 +576,7 @@ internal static class Arcx
         }
     }
 
-    // Remembers only mode, search engine, two toggles and whether to show the Max Privacy tips. Never the onboarding answer.
+    // Remembers the mode, search engine and switches. Never the onboarding answer.
     public static Dictionary<string, string> LoadSettings()
     {
         var settings = new Dictionary<string, string>();
@@ -553,13 +594,17 @@ internal static class Arcx
         return settings;
     }
 
-    public static void SaveSettings(int mode, int engine, bool forget, bool newTab, bool tips)
+    // Name, value, name, value, ... Other saved settings are kept.
+    public static void SaveSettings(params string[] pairs)
     {
+        var settings = LoadSettings();
+        for (int i = 0; i < pairs.Length; i += 2) settings[pairs[i]] = pairs[i + 1];
+        var lines = new List<string>();
+        foreach (var pair in settings) lines.Add(pair.Key + "=" + pair.Value);
         try
         {
             Directory.CreateDirectory(DataRoot);
-            File.WriteAllLines(SettingsFile, new[] {
-                "mode=" + mode, "engine=" + engine, "forget=" + (forget ? "1" : "0"), "newtab=" + (newTab ? "1" : "0"), "tips=" + (tips ? "1" : "0") });
+            File.WriteAllLines(SettingsFile, lines.ToArray());
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -1035,10 +1080,11 @@ internal sealed class Menu : Form
     private readonly ModeTile[] tiles = new ModeTile[5];
     private readonly Label modeTitle, modeBody, subline, status, engineLabel;
     private readonly Label[] factLabels = new Label[3], factValues = new Label[3];
-    private readonly Toggle forget, newTab, safest, hideTips;
+    private readonly Toggle forget, newTab, safest, hideTips, remember;
     private readonly TextBox query;
     private readonly Pill open, onboardContinue, tipsContinue;
-    private readonly Panel home, onboarding, tips;
+    private readonly Panel home, onboarding, tips, settingsPanel;
+    private readonly string linkSite;
     private readonly Pill[] options = new Pill[Arcx.UseCases.Length];
     private readonly ContextMenuStrip engineMenu = new ContextMenuStrip();
     private readonly ToolTip hints = new ToolTip();
@@ -1046,7 +1092,8 @@ internal sealed class Menu : Form
     private int selected, engineIndex, chosenUseCase = -1;
     private bool forgetPreference = true, newTabPreference = true, tipsPreference = true, tipsSeen;
 
-    public Menu(bool firstRun)
+    // link: an address another app asked arcX to open. The user picks the mode for it.
+    public Menu(bool firstRun, string link = null)
     {
         SuspendLayout();
         using (var g = CreateGraphics()) Theme.Scale = g.DpiX / 96f;
@@ -1066,14 +1113,13 @@ internal sealed class Menu : Form
         var markBox = new PictureBox { Image = Theme.MakeMark(Theme.Px(30), false), SizeMode = PictureBoxSizeMode.CenterImage, Size = new Size(30, 30), Location = new Point(32, 22), BackColor = Theme.Page };
         var word = new Label { Text = "arcX", Font = Theme.Strong(15f), AutoSize = true, Location = new Point(64, 22), BackColor = Theme.Page };
         var site = new LinkLabel { Text = "arcx.live", Font = Theme.Font(9.75f), AutoSize = true, Location = new Point(676, 27), LinkColor = Theme.Muted, ActiveLinkColor = Theme.Ink, LinkBehavior = LinkBehavior.HoverUnderline, BackColor = Theme.Page };
-        site.LinkClicked += delegate { Process.Start(Arcx.Website); };
+        site.LinkClicked += delegate { Links.OpenOutside(Arcx.Website); };
         // Opens the download page. arcX itself never checks for updates in the background.
         var updates = new LinkLabel { Text = "Updates", Font = Theme.Font(9.75f), AutoSize = true, Location = new Point(606, 27), LinkColor = Theme.Muted, ActiveLinkColor = Theme.Ink, LinkBehavior = LinkBehavior.HoverUnderline, BackColor = Theme.Page };
-        updates.LinkClicked += delegate { Process.Start(Arcx.Releases); };
+        updates.LinkClicked += delegate { Links.OpenOutside(Arcx.Releases); };
         hints.SetToolTip(updates, "You have arcX " + Application.ProductVersion.Substring(0, Application.ProductVersion.LastIndexOf('.')) + ". See the latest version.");
-        var shortcut = new LinkLabel { Text = "Add shortcuts", Font = Theme.Font(9.75f), AutoSize = true, Location = new Point(504, 27), LinkColor = Theme.Muted, ActiveLinkColor = Theme.Ink, LinkBehavior = LinkBehavior.HoverUnderline, BackColor = Theme.Page };
-        shortcut.LinkClicked += delegate { shortcut.Text = Arcx.AddShortcuts() ? "Added ✓" : "Couldn’t add"; };
-        hints.SetToolTip(shortcut, "Add arcX to your desktop and Start menu");
+        var settingsLink = new LinkLabel { Text = "Settings", Font = Theme.Font(9.75f), AutoSize = true, Location = new Point(538, 27), LinkColor = Theme.Muted, ActiveLinkColor = Theme.Ink, LinkBehavior = LinkBehavior.HoverUnderline, BackColor = Theme.Page };
+        settingsLink.LinkClicked += delegate { ShowSettings(true); };
 
         // ---------- home ----------
         home = new Panel { Location = new Point(0, 64), Size = new Size(760, 536), BackColor = Theme.Page };
@@ -1155,10 +1201,11 @@ internal sealed class Menu : Form
         newTab.CheckedChanged += delegate { if (newTab.Enabled) newTabPreference = newTab.Checked; };
 
         status = new Label { ForeColor = Theme.Muted, Font = Theme.Font(9f), AutoSize = false, Size = new Size(470, 44), Location = new Point(32, 463), BackColor = Theme.Page };
+        remember = new Toggle { Location = new Point(34, 469), Size = new Size(480, 28), Visible = false };
         open = new Pill { Style = Pill.Kind.Primary, Text = "Open arcX", Location = new Point(538, 456), Size = new Size(190, 54), Font = Theme.Strong(10.5f) };
         open.Click += delegate { Launch(); };
 
-        home.Controls.AddRange(new Control[] { headline, subline, helpLink, card, search, forget, newTab, safest, status, open });
+        home.Controls.AddRange(new Control[] { headline, subline, helpLink, card, search, forget, newTab, safest, status, remember, open });
         home.Controls.AddRange(tiles);
 
         // ---------- onboarding ----------
@@ -1183,6 +1230,38 @@ internal sealed class Menu : Form
         onboarding.Controls.Add(skip);
         onboarding.Controls.Add(onboardContinue);
 
+        // ---------- settings ----------
+        settingsPanel = new Panel { Location = new Point(0, 64), Size = new Size(760, 536), BackColor = Theme.Page, Visible = false };
+        settingsPanel.Controls.Add(new Label { Text = "Settings", Font = Theme.Strong(21f), AutoSize = true, Location = new Point(28, 2), BackColor = Theme.Page });
+        var saved = Arcx.LoadSettings();
+        var links = SettingsButton(0, "globe", "Links from other apps", "Add arcX to the Windows list of browsers, so other apps can open links with it.", Links.Registered ? "Remove" : "Set up");
+        links.Click += delegate
+        {
+            if (Links.Registered) { Links.Unregister(); links.Text = "Set up"; return; }
+            if (!Links.Register()) { links.Text = "Couldn’t add"; return; }
+            links.Text = "Remove";
+            Process.Start("ms-settings:defaultapps?registeredAppUser=arcX");
+        };
+        SettingsToggle(1, "split", "Ask which mode to use", "When another app opens a link. Off: use the mode you opened last.", "ask", saved);
+        SettingsToggle(2, "refresh", "Clean links", "Remove tracking codes such as utm_source and fbclid before a page opens.", "clean", saved);
+        int sites = Links.LoadRules().Count;
+        var rules = SettingsButton(3, "window", "Remembered sites", sites == 0 ? "None yet. Choose “Always use this mode” when a link opens." : sites + (sites == 1 ? " site always opens" : " sites always open") + " in the mode you chose. The list is kept on this PC.", "Clear");
+        rules.Enabled = sites > 0;
+        rules.Click += delegate { Links.ClearRules(); rules.Enabled = false; rules.Text = "Cleared"; };
+        var assistant = SettingsButton(4, "chip", "AI assistants", "Give Claude, Cursor and other MCP apps a private browser without your logins.", "Copy setup");
+        assistant.Click += delegate
+        {
+            string exe = Application.ExecutablePath.Replace("\\", "\\\\");
+            try { Clipboard.SetText("{\r\n  \"mcpServers\": {\r\n    \"arcx\": { \"command\": \"" + exe + "\", \"args\": [\"--mcp\"] }\r\n  }\r\n}"); assistant.Text = "Copied ✓"; }
+            catch (ExternalException) { assistant.Text = "Try again"; }
+        };
+        hints.SetToolTip(assistant, "Paste it into your assistant’s MCP settings, then restart the assistant");
+        var shortcut = SettingsButton(5, "download", "Shortcuts", "Put arcX on your desktop and in the Start menu.", "Add");
+        shortcut.Click += delegate { shortcut.Text = Arcx.AddShortcuts() ? "Added ✓" : "Couldn’t add"; };
+        var done = new Pill { Style = Pill.Kind.Primary, Text = "Done", Location = new Point(538, 466), Size = new Size(190, 50), Font = Theme.Strong(10.5f) };
+        done.Click += delegate { ShowSettings(false); };
+        settingsPanel.Controls.Add(done);
+
         // ---------- Max Privacy tips ----------
         tips = new Panel { Location = new Point(0, 64), Size = new Size(760, 536), BackColor = Theme.Page, Visible = false };
         tips.Controls.Add(new Label { Text = "Before you open Max Privacy", Font = Theme.Strong(21f), AutoSize = true, Location = new Point(28, 2), BackColor = Theme.Page });
@@ -1201,7 +1280,7 @@ internal sealed class Menu : Form
         tipsContinue.Click += delegate { tipsSeen = true; tipsPreference = !hideTips.Checked; ShowTips(false); Launch(); };
         tips.Controls.AddRange(new Control[] { hideTips, back, tipsContinue });
 
-        Controls.AddRange(new Control[] { markBox, word, shortcut, updates, site, home, onboarding, tips });
+        Controls.AddRange(new Control[] { markBox, word, settingsLink, updates, site, home, onboarding, tips, settingsPanel });
         AcceptButton = open;
         ActiveControl = query; // start typing right away
 
@@ -1215,7 +1294,18 @@ internal sealed class Menu : Form
         if (settings.TryGetValue("mode", out raw) && int.TryParse(raw, out value) && value >= 0 && value < Arcx.Modes.Length) selected = value;
         SetEngine(engineIndex);
         Choose(selected);
-        if (firstRun) ShowOnboarding(true);
+        if (link != null)
+        {
+            linkSite = Links.Site(link);
+            headline.Text = "Open this link in…";
+            subline.Text = linkSite.Length > 60 ? linkSite.Substring(0, 60) + "…" : linkSite;
+            query.Text = link;
+            ActiveControl = open; // Enter opens it
+            helpLink.Visible = status.Visible = false;
+            remember.Text = "Always use this mode for this site";
+            remember.Visible = true;
+        }
+        else if (firstRun) ShowOnboarding(true);
 
         if (Theme.Scale != 1f)
         {
@@ -1229,6 +1319,44 @@ internal sealed class Menu : Form
 
         ResumeLayout(false);
         PerformLayout();
+    }
+
+    private Card SettingsRow(int row, string icon, string title, string text)
+    {
+        // BackColor is what the controls inside paint behind themselves.
+        var card = new Card { Location = new Point(32, 54 + row * 67), Size = new Size(696, 60), Radius = 14, Icon = icon, BackColor = Theme.Surface };
+        card.Controls.Add(new Label { Text = title, Font = Theme.Strong(10f), AutoSize = false, Size = new Size(480, 20), Location = new Point(52, 10), BackColor = Theme.Surface });
+        card.Controls.Add(new Label { Text = text, ForeColor = Theme.Muted, Font = Theme.Font(9f), AutoSize = false, Size = new Size(500, 20), Location = new Point(52, 31), BackColor = Theme.Surface });
+        settingsPanel.Controls.Add(card);
+        return card;
+    }
+
+    private Pill SettingsButton(int row, string icon, string title, string text, string button)
+    {
+        var pill = new Pill { Style = Pill.Kind.Ghost, Text = button, AccessibleDescription = title, Location = new Point(566, 12), Size = new Size(114, 36), Font = Theme.Strong(9.5f) };
+        SettingsRow(row, icon, title, text).Controls.Add(pill);
+        return pill;
+    }
+
+    private void SettingsToggle(int row, string icon, string title, string text, string name, Dictionary<string, string> saved)
+    {
+        var toggle = new Toggle { AccessibleName = title, Checked = Arcx.IsOn(saved, name), Location = new Point(642, 16), Size = new Size(40, 28) };
+        toggle.CheckedChanged += delegate { Arcx.SaveSettings(name, toggle.Checked ? "1" : "0"); };
+        SettingsRow(row, icon, title, text).Controls.Add(toggle);
+    }
+
+    public void ShowSettings(bool show)
+    {
+        settingsPanel.Visible = show;
+        home.Visible = !show;
+        onboarding.Visible = tips.Visible = false;
+        AcceptButton = show ? null : open;
+    }
+
+    private void Save()
+    {
+        Arcx.SaveSettings("mode", selected.ToString(), "engine", engineIndex.ToString(), "forget", forgetPreference ? "1" : "0",
+            "newtab", newTabPreference ? "1" : "0", "tips", tipsPreference ? "1" : "0");
     }
 
     private void SetEngine(int index)
@@ -1291,6 +1419,7 @@ internal sealed class Menu : Form
             if (keys == (Keys.Control | Keys.L)) { query.Focus(); query.SelectAll(); return true; }
         }
         if (keys == Keys.Escape && tips.Visible) { ShowTips(false); return true; }
+        if (keys == Keys.Escape && settingsPanel.Visible) { ShowSettings(false); return true; }
         if (keys == Keys.Escape && onboarding.Visible) { ShowOnboarding(false); return true; }
         return base.ProcessCmdKey(ref msg, keys);
     }
@@ -1339,13 +1468,13 @@ internal sealed class Menu : Form
         Choose((int)useCase.Mode);
         subline.Text = "Suggested for " + useCase.Short + ": " + Arcx.Modes[(int)useCase.Mode].Title + ". Switch any time.";
         ShowOnboarding(false);
-        Arcx.SaveSettings(selected, engineIndex, forgetPreference, newTabPreference, tipsPreference);
+        Save();
     }
 
     private void Launch()
     {
         if (!open.Enabled) return;
-        if (getUrl != null) { Process.Start(getUrl); return; }
+        if (getUrl != null) { Links.OpenOutside(getUrl); return; }
         var mode = (Mode)selected;
         bool tor = mode == Mode.MaxPrivacy && Arcx.HasTor;
         if (tor && tipsPreference && !tipsSeen) { ShowTips(true); return; }
@@ -1353,9 +1482,11 @@ internal sealed class Menu : Form
         bool betterTab = newTab.Checked && Arcx.SupportsBetterTab(mode) && Arcx.HasBetterTab;
         // With nothing typed, BetterTab or Tor Browser's own page is the start page.
         string target = (betterTab || tor) && query.Text.Trim().Length == 0 ? null : Arcx.BuildTarget(Arcx.Engines[engineIndex], query.Text);
+        if (target != null && Arcx.IsOn(Arcx.LoadSettings(), "clean")) target = Links.Clean(target);
+        if (linkSite != null && remember.Checked) Links.SetRule(linkSite, mode);
         bool wipe = forget.Checked;
         bool useNewTab = newTab.Checked;
-        Arcx.SaveSettings(selected, engineIndex, forgetPreference, newTabPreference, tipsPreference);
+        Save();
 
         open.Enabled = false;
         open.Text = "Opening…";

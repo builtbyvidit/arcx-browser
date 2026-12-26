@@ -1,6 +1,7 @@
 # arcX Browser
 
-**Five modes, one browser.** arcX is a Windows browser launcher built on two open-source engines:
+**The right browser mode for every link, for you and your AI assistant.** arcX picks the mode, remembers it per site,
+strips tracking from links, and gives AI assistants a private browser of their own. It is built on two open-source engines:
 **Tor Browser** (Firefox) for Max Privacy, and **Brave** (Chromium, with Shields) for everything else.
 The home page is [BetterTab](extensions/bettertab/README.md). Website: [arcx.live](https://arcx.live)
 
@@ -11,12 +12,11 @@ The home page is [BetterTab](extensions/bettertab/README.md). Website: [arcx.liv
 | Package | For |
 |---|---|
 | [**arcX for Windows (64-bit)**](https://github.com/builtbyvidit/arcx-browser/releases/latest/download/arcX-Windows-x64.zip) | Most people. Includes Tor Browser. |
-| [32-bit Tor engine](https://github.com/builtbyvidit/arcx-browser/releases/latest/download/arcX-Windows-x86.zip) | The same, with the 32-bit Tor Browser. |
 | [Without Tor](https://github.com/builtbyvidit/arcx-browser/releases/latest/download/arcX-Windows-NoTor.zip) | Small download, no Max Privacy mode. |
 
 1. Extract the whole zip into a folder you want to keep, such as Documents. Don't run arcX from inside the zip.
 2. Open `arcX.exe`. It isn't code-signed yet, so Windows may show a warning the first time.
-3. Click **Add shortcuts** to put arcX on your desktop and in the Start menu.
+3. Open **Settings** and click **Add** next to Shortcuts to put arcX on your desktop and in the Start menu.
 
 ## Modes
 
@@ -28,8 +28,39 @@ The home page is [BetterTab](extensions/bettertab/README.md). Website: [arcx.liv
 | **Low Storage** | Brave + Shields | 16 MB disk cache, no shader cache, throwaway profile deleted on close. |
 | **Power** | Brave + Shields | GPU rasterization, no background-tab throttling. For dev tools and heavy web apps. |
 
-## Features
+## Links from other apps
 
+In **Settings > Links from other apps**, click **Set up** and choose arcX as your default browser in Windows.
+Links from mail, chat and documents then come to arcX first:
+
+- **Pick a mode** for the link, or turn on **Always use this mode for this site** to skip the question next time.
+- **`.onion` links always open in Max Privacy.** They never go to a normal browser.
+- **Tracking is removed** before the page opens: `utm_*`, `fbclid`, `gclid` and similar codes, plus Google, Facebook, Instagram and YouTube redirect links.
+
+Remembered sites are stored as plain text in `%LOCALAPPDATA%\arcX\sites.ini`. Don't use the switch for sites you want no trace of.
+
+![Choosing a mode for a link](https://raw.githubusercontent.com/builtbyvidit/arcx-browser/main/docs/link-dark.png)
+
+## AI assistants (MCP)
+
+arcX is also an [MCP](https://modelcontextprotocol.io) server, so Claude, Cursor and other assistants can browse with it.
+In **Settings > AI assistants**, click **Copy setup** and paste it into your assistant's MCP settings. For Claude Code:
+
+```powershell
+claude mcp add arcx -- "C:\path\to\arcX.exe" --mcp
+```
+
+| The assistant can | The assistant can't |
+|---|---|
+| Open and read pages, click, type, go back, take screenshots | See your logins, history or normal browser windows |
+| Show you a page in the arcX mode you want | Fill in password, card or one-time-code fields that a site marks as such |
+| | Open local files or download files |
+
+It works in its own Brave window that you can watch. The profile is deleted when the assistant disconnects.
+Add `--headless` after `--mcp` to hide the window. Web pages can still try to mislead an assistant, so check important actions yourself.
+Pages inside frames and some custom controls can't be read yet.
+
+## Features
 - **Onboarding:** "What do you mainly use your browser for?" suggests a starting mode. The answer is never saved or sent.
 - **Forget on close:** a throwaway profile that arcX deletes when the window closes. It's always on in Max Privacy and Low Storage. Profiles left behind by a crash are removed the next time arcX opens.
 - **Separate profiles:** arcX never touches your normal Brave profile.
@@ -37,7 +68,7 @@ The home page is [BetterTab](extensions/bettertab/README.md). Website: [arcx.liv
 - **BetterTab home page** in Daily Use and Power. Toggle it off to get Brave's own new tab.
 - **Safest level** switch in Max Privacy: turns on Tor Browser's own "Safest" setting, which disables JavaScript. Many sites break. It is off by default.
 - **Before you open Max Privacy:** a short screen with the habits that can identify you even over Tor. It can be turned off.
-- **Shortcuts:** `arcX.exe --mode daily|max|lowram|lowstorage|power [--safest] [--url https://…]`
+- **Shortcuts:** `arcX.exe --mode daily|max|lowram|lowstorage|power [--safest] [--url https://…]`, or `arcX.exe --open https://…` to use your site rules
 - **Light and dark:** follows the Windows app mode.
 - **Keyboard:** Ctrl+1 to Ctrl+5 pick a mode, Ctrl+L jumps to the search box, Enter opens, Esc goes back.
 - **No telemetry, no accounts, no ads** in arcX itself.
@@ -92,7 +123,10 @@ Output goes to `dist\` with a `.sha256` file.
 Project layout:
 
 ```
-src/arcX.cs               launcher (WinForms, C# 5)
+src/arcX.cs               app and modes (WinForms, C# 5)
+src/Links.cs              link cleaning, site rules, Windows browser registration
+src/Agent.cs              MCP server and the private browser for AI assistants
+tests/Run-Tests.ps1       automated tests
 extensions/bettertab/     BetterTab new tab page (MIT, Rahul Codes)
 Build.ps1                 build + Tor signature check
 Check-DnsCache.ps1        privacy check for the Windows DNS cache
