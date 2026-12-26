@@ -15,8 +15,8 @@ using System.Security.Principal;
 [assembly: System.Reflection.AssemblyTitle("arcX Browser")]
 [assembly: System.Reflection.AssemblyProduct("arcX Browser")]
 [assembly: System.Reflection.AssemblyDescription("Five browsing modes on Tor and Brave. arcx.live")]
-[assembly: System.Reflection.AssemblyVersion("0.5.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.5.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.6.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.6.0.0")]
 
 internal enum Mode { Daily = 0, MaxPrivacy = 1, LowRam = 2, LowStorage = 3, Power = 4 }
 
@@ -52,21 +52,25 @@ internal static class Arcx
     // Puts arcX on the desktop and in the Start menu. Running it again points both at this copy.
     public static bool AddShortcuts()
     {
+        foreach (var folder in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.Programs })
+            if (!CreateShortcut(Path.Combine(Environment.GetFolderPath(folder), "arcX.lnk"), "", Application.ExecutablePath, "arcX Browser")) return false;
+        return true;
+    }
+
+    public static bool CreateShortcut(string path, string arguments, string icon, string description)
+    {
         try
         {
             string exe = Application.ExecutablePath;
             Type type = Type.GetTypeFromProgID("WScript.Shell");
             if (type == null) return false;
-            object shell = Activator.CreateInstance(type);
-            foreach (var folder in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.Programs })
-            {
-                string path = Path.Combine(Environment.GetFolderPath(folder), "arcX.lnk");
-                object link = type.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { path });
-                SetComProperty(link, "TargetPath", exe);
-                SetComProperty(link, "WorkingDirectory", Path.GetDirectoryName(exe));
-                SetComProperty(link, "Description", "arcX Browser");
-                link.GetType().InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, link, null);
-            }
+            object link = type.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, Activator.CreateInstance(type), new object[] { path });
+            SetComProperty(link, "TargetPath", exe);
+            SetComProperty(link, "Arguments", arguments);
+            SetComProperty(link, "WorkingDirectory", Path.GetDirectoryName(exe));
+            SetComProperty(link, "IconLocation", icon + ",0");
+            SetComProperty(link, "Description", description);
+            link.GetType().InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, link, null);
             return true;
         }
         catch (System.Reflection.TargetInvocationException) { return false; }
@@ -161,6 +165,7 @@ internal static class Arcx
             SweepStaleSessions();
             return AgentServer.Run(args.Length > 1 && args[1] == "--headless");
         }
+        if (args.Length == 2 && args[0] == "--app") return Apps.Open(args[1]) ? 0 : 1;
         // From Windows, when another app opens a link. Everything after --open is the address, never an option.
         string opened = args.Length > 1 && args[0] == "--open" ? string.Join(" ", args, 1, args.Length - 1) : null;
         if (opened != null) args = new string[0];
@@ -171,7 +176,7 @@ internal static class Arcx
         {
             string a = args[i];
             if (a == "--check-install") return HasTor ? 0 : 1;
-            if (a == "--write-icon" && i + 1 < args.Length) { WriteIcon(args[++i]); return 0; }
+            if (a == "--write-icon" && i + 1 < args.Length) { WriteIcon(args[++i], size => Theme.MakeMark(size, true)); return 0; }
             if (a == "--mode" && i + 1 < args.Length) mode = args[++i];
             else if (a == "--url" && i + 1 < args.Length) url = args[++i];
             else if (a == "--render" && i + 1 < args.Length) render = args[++i];
@@ -252,13 +257,13 @@ internal static class Arcx
         return 0;
     }
 
-    // Writes an .ico with PNG entries so the build can embed the arcX mark in arcX.exe.
-    private static void WriteIcon(string path)
+    // Writes an .ico with PNG entries, for arcX.exe itself and for web apps.
+    public static void WriteIcon(string path, Func<int, Bitmap> draw)
     {
         int[] sizes = { 16, 24, 32, 48, 64, 128, 256 };
         var images = new List<byte[]>();
         foreach (int size in sizes)
-            using (var bitmap = Theme.MakeMark(size, true))
+            using (var bitmap = draw(size))
             using (var ms = new MemoryStream())
             {
                 bitmap.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
@@ -758,6 +763,34 @@ internal static class Theme
         }
     }
 
+    // Icon for a web app: its first letter on a gradient picked from its name.
+    public static Bitmap MakeLetter(string name, int size)
+    {
+        var looks = new[] {
+            new[] { Color.FromArgb(116, 220, 239), Color.FromArgb(150, 170, 250) }, new[] { Color.FromArgb(240, 140, 215), Color.FromArgb(250, 120, 118) },
+            new[] { Color.FromArgb(250, 200, 80), Color.FromArgb(248, 128, 98) }, new[] { Color.FromArgb(178, 160, 250), Color.FromArgb(236, 130, 212) },
+            new[] { Color.FromArgb(130, 226, 180), Color.FromArgb(110, 200, 236) }
+        };
+        int sum = 0;
+        foreach (char c in name) sum = (sum * 31 + c) & 0xFFFF;
+        // "Google Calendar" shows C, so apps from one company stay easy to tell apart.
+        int space = name.IndexOf(' ');
+        char letter = space > 0 && space + 1 < name.Length && char.IsLetter(name[space + 1]) ? name[space + 1] : name[0];
+        var bitmap = new Bitmap(size, size);
+        using (var g = Graphics.FromImage(bitmap))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using (var path = Round(new RectangleF(0, 0, size - 1, size - 1), size * 0.26f))
+            using (var brush = Gradient(new Rectangle(0, 0, size, size), looks[sum % looks.Length], 45f)) g.FillPath(brush, path);
+            using (var font = new Font("Segoe UI Semibold", size * 0.52f, FontStyle.Regular, GraphicsUnit.Pixel))
+            using (var ink = new SolidBrush(OnBrand))
+            using (var center = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                g.DrawString(letter.ToString().ToUpperInvariant(), font, ink, new RectangleF(0, 0, size, size), center);
+        }
+        return bitmap;
+    }
+
     // The arcX mark: two arcs facing away from each other, like the "X" on the site.
     public static Bitmap MakeMark(int size, bool tile)
     {
@@ -1082,8 +1115,11 @@ internal sealed class Menu : Form
     private readonly Label[] factLabels = new Label[3], factValues = new Label[3];
     private readonly Toggle forget, newTab, safest, hideTips, remember;
     private readonly TextBox query;
-    private readonly Pill open, onboardContinue, tipsContinue;
-    private readonly Panel home, onboarding, tips, settingsPanel;
+    private readonly Pill open, onboardContinue, tipsContinue, addApp;
+    private readonly Panel home, onboarding, tips, settingsPanel, appsPanel;
+    private readonly FlowLayoutPanel appGrid;
+    private readonly TextBox appAddress;
+    private readonly Label appStatus;
     private readonly string linkSite;
     private readonly Pill[] options = new Pill[Arcx.UseCases.Length];
     private readonly ContextMenuStrip engineMenu = new ContextMenuStrip();
@@ -1120,6 +1156,9 @@ internal sealed class Menu : Form
         hints.SetToolTip(updates, "You have arcX " + Application.ProductVersion.Substring(0, Application.ProductVersion.LastIndexOf('.')) + ". See the latest version.");
         var settingsLink = new LinkLabel { Text = "Settings", Font = Theme.Font(9.75f), AutoSize = true, Location = new Point(538, 27), LinkColor = Theme.Muted, ActiveLinkColor = Theme.Ink, LinkBehavior = LinkBehavior.HoverUnderline, BackColor = Theme.Page };
         settingsLink.LinkClicked += delegate { ShowSettings(true); };
+        var appsLink = new LinkLabel { Text = "Apps", Font = Theme.Font(9.75f), AutoSize = true, Location = new Point(490, 27), LinkColor = Theme.Muted, ActiveLinkColor = Theme.Ink, LinkBehavior = LinkBehavior.HoverUnderline, BackColor = Theme.Page };
+        appsLink.LinkClicked += delegate { ShowApps(true); };
+        hints.SetToolTip(appsLink, "Turn websites into Windows apps");
 
         // ---------- home ----------
         home = new Panel { Location = new Point(0, 64), Size = new Size(760, 536), BackColor = Theme.Page };
@@ -1230,6 +1269,29 @@ internal sealed class Menu : Form
         onboarding.Controls.Add(skip);
         onboarding.Controls.Add(onboardContinue);
 
+        // ---------- web apps ----------
+        appsPanel = new Panel { Location = new Point(0, 64), Size = new Size(760, 536), BackColor = Theme.Page, Visible = false };
+        appsPanel.Controls.Add(new Label { Text = "Apps", Font = Theme.Strong(21f), AutoSize = true, Location = new Point(28, 2), BackColor = Theme.Page });
+        appsPanel.Controls.Add(new Label { Text = "Turn any website into its own Windows app, with its own window and sign-in.", ForeColor = Theme.Muted, Font = Theme.Font(10.5f), AutoSize = true, Location = new Point(32, 45), BackColor = Theme.Page });
+        var address = new Card { Location = new Point(32, 80), Size = new Size(552, 48), Radius = 24 };
+        appAddress = new TextBox { BorderStyle = BorderStyle.None, Font = Theme.Font(11f), Location = new Point(22, 13), Width = 500, BackColor = Theme.Surface, ForeColor = Theme.Ink, AccessibleName = "Web address of the new app" };
+        var appCue = new Label { Text = "Add a website, such as notion.so", Font = appAddress.Font, ForeColor = Theme.Faint, BackColor = Theme.Surface, AutoSize = true, Location = new Point(26, 13), Cursor = Cursors.IBeam };
+        appCue.Click += delegate { appAddress.Focus(); };
+        address.Click += delegate { appAddress.Focus(); };
+        appAddress.TextChanged += delegate { appCue.Visible = appAddress.TextLength == 0; };
+        appAddress.GotFocus += delegate { address.Border = linkColor; address.Invalidate(); };
+        appAddress.LostFocus += delegate { address.Border = Theme.Hairline; address.Invalidate(); };
+        address.Controls.Add(appCue);
+        address.Controls.Add(appAddress);
+        addApp = new Pill { Style = Pill.Kind.Primary, Text = "Add app", Location = new Point(596, 80), Size = new Size(132, 52), Font = Theme.Strong(10f) };
+        addApp.Click += delegate { AddApp(appAddress.Text, null); };
+        appGrid = new FlowLayoutPanel { Location = new Point(32, 142), Size = new Size(724, 314), AutoScroll = true, BackColor = Theme.Page };
+        appGrid.HandleCreated += delegate { if (Theme.Dark) SetWindowTheme(appGrid.Handle, "DarkMode_Explorer", null); };
+        appStatus = new Label { ForeColor = Theme.Muted, Font = Theme.Font(9f), AutoSize = false, Size = new Size(490, 40), Location = new Point(32, 472), BackColor = Theme.Page };
+        var appsDone = new Pill { Style = Pill.Kind.Primary, Text = "Done", Location = new Point(538, 466), Size = new Size(190, 50), Font = Theme.Strong(10.5f) };
+        appsDone.Click += delegate { ShowApps(false); };
+        appsPanel.Controls.AddRange(new Control[] { address, addApp, appGrid, appStatus, appsDone });
+
         // ---------- settings ----------
         settingsPanel = new Panel { Location = new Point(0, 64), Size = new Size(760, 536), BackColor = Theme.Page, Visible = false };
         settingsPanel.Controls.Add(new Label { Text = "Settings", Font = Theme.Strong(21f), AutoSize = true, Location = new Point(28, 2), BackColor = Theme.Page });
@@ -1280,7 +1342,7 @@ internal sealed class Menu : Form
         tipsContinue.Click += delegate { tipsSeen = true; tipsPreference = !hideTips.Checked; ShowTips(false); Launch(); };
         tips.Controls.AddRange(new Control[] { hideTips, back, tipsContinue });
 
-        Controls.AddRange(new Control[] { markBox, word, settingsLink, updates, site, home, onboarding, tips, settingsPanel });
+        Controls.AddRange(new Control[] { markBox, word, appsLink, settingsLink, updates, site, home, onboarding, tips, settingsPanel, appsPanel });
         AcceptButton = open;
         ActiveControl = query; // start typing right away
 
@@ -1314,6 +1376,8 @@ internal sealed class Menu : Form
         }
         query.Top = (search.Height - query.Height) / 2;
         cue.Top = (search.Height - cue.Height) / 2;
+        appAddress.Top = (address.Height - appAddress.Height) / 2;
+        appCue.Top = (address.Height - appCue.Height) / 2;
         engineLabel.Top = Theme.Px(4);
         engineLabel.Height = search.Height - Theme.Px(8);
 
@@ -1349,8 +1413,70 @@ internal sealed class Menu : Form
     {
         settingsPanel.Visible = show;
         home.Visible = !show;
-        onboarding.Visible = tips.Visible = false;
+        onboarding.Visible = tips.Visible = appsPanel.Visible = false;
         AcceptButton = show ? null : open;
+    }
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] private static extern int SetWindowTheme(IntPtr window, string app, string ids);
+
+    public void ShowApps(bool show)
+    {
+        if (show) { FillApps(); appStatus.Text = "Each app keeps its own sign-in, so you can add a site twice for two accounts. Sites can see your IP."; }
+        appsPanel.Visible = show;
+        home.Visible = !show;
+        onboarding.Visible = tips.Visible = settingsPanel.Visible = false;
+        AcceptButton = show ? addApp : open;
+        if (show) appAddress.Focus();
+    }
+
+    // Added apps first, then suggestions that aren't added yet.
+    private void FillApps()
+    {
+        var apps = Apps.Load();
+        var shown = new List<WebApp>(apps);
+        foreach (var idea in Apps.Suggestions) if (!apps.Exists(a => a.Url == idea.Url)) shown.Add(idea);
+        appGrid.SuspendLayout();
+        while (appGrid.Controls.Count > 0) appGrid.Controls[0].Dispose();
+        foreach (var item in shown)
+        {
+            var app = item;
+            var tile = new AppTile(app);
+            tile.MouseClick += delegate
+            {
+                // Adding rebuilds the grid, so let this click finish first.
+                if (app.Id == null) BeginInvoke((Action)delegate { AddApp(app.Url, app.Name); });
+                else if (Apps.Open(app.Id)) Close();
+            };
+            tile.MenuWanted += delegate { AppMenu(app).Show(tile, new Point(tile.Width - Theme.Px(30), Theme.Px(26))); };
+            appGrid.Controls.Add(tile);
+        }
+        appGrid.ResumeLayout();
+    }
+
+    private void AddApp(string address, string name)
+    {
+        if (address.Trim().Length == 0) { appStatus.Text = "Type or paste the address of a website first."; appAddress.Focus(); return; }
+        var app = Apps.Add(address, name);
+        if (app == null) { appStatus.Text = "That doesn’t look like a web address. Try something like notion.so."; appAddress.Focus(); return; }
+        appAddress.Text = "";
+        FillApps();
+        appStatus.Text = app.Name + " is ready. Click it to open it, or find it in the Start menu.";
+    }
+
+    private ContextMenuStrip AppMenu(WebApp app)
+    {
+        var menu = new ContextMenuStrip { Font = Theme.Font(9.75f), Renderer = new MenuPainter(), ShowImageMargin = false, BackColor = Theme.Surface };
+        menu.Items.Add("Open", null, delegate { if (Apps.Open(app.Id)) Close(); });
+        menu.Items.Add("Put on desktop", null, delegate { appStatus.Text = Apps.Shortcut(app, Apps.DesktopLink(app)) ? app.Name + " is on your desktop." : "Couldn’t add the shortcut."; });
+        menu.Items.Add("Remove…", null, delegate
+        {
+            if (MessageBox.Show(this, "Remove " + app.Name + "? This also deletes its sign-in and everything it saved on this PC.", "arcX", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+            bool gone = Apps.Remove(app);
+            FillApps();
+            appStatus.Text = gone ? app.Name + " was removed." : "Close " + app.Name + " first, then remove it.";
+        });
+        foreach (ToolStripItem item in menu.Items) { item.ForeColor = Theme.Ink; item.Padding = new Padding(4); }
+        return menu;
     }
 
     private void Save()
@@ -1419,6 +1545,7 @@ internal sealed class Menu : Form
             if (keys == (Keys.Control | Keys.L)) { query.Focus(); query.SelectAll(); return true; }
         }
         if (keys == Keys.Escape && tips.Visible) { ShowTips(false); return true; }
+        if (keys == Keys.Escape && appsPanel.Visible) { ShowApps(false); return true; }
         if (keys == Keys.Escape && settingsPanel.Visible) { ShowSettings(false); return true; }
         if (keys == Keys.Escape && onboarding.Visible) { ShowOnboarding(false); return true; }
         return base.ProcessCmdKey(ref msg, keys);

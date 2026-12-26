@@ -41,6 +41,16 @@ Remembered sites are stored as plain text in `%LOCALAPPDATA%\arcX\sites.ini`. Do
 
 ![Choosing a mode for a link](https://raw.githubusercontent.com/builtbyvidit/arcx-browser/main/docs/link-dark.png)
 
+## Websites as apps
+
+In **Apps**, turn any website into its own Windows app: Gmail, Google Calendar, YouTube, or any address you type.
+Each app gets its own window, taskbar entry, Start menu entry and sign-in, kept apart from the arcX modes and your normal browser.
+Add the same site twice to use two accounts side by side. Removing an app deletes everything it saved on the PC.
+
+Apps run on Brave, so they need an internet connection unless the website itself works offline.
+
+![The Apps screen](https://raw.githubusercontent.com/builtbyvidit/arcx-browser/main/docs/apps-dark.png)
+
 ## AI assistants (MCP)
 
 arcX is also an [MCP](https://modelcontextprotocol.io) server, so Claude, Cursor and other assistants can browse with it.
@@ -125,6 +135,7 @@ Project layout:
 ```
 src/arcX.cs               app and modes (WinForms, C# 5)
 src/Links.cs              link cleaning, site rules, Windows browser registration
+src/Apps.cs               websites as Windows apps
 src/Agent.cs              MCP server and the private browser for AI assistants
 tests/Run-Tests.ps1       automated tests
 extensions/bettertab/     BetterTab new tab page (MIT, Rahul Codes)
